@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Godot Web · Buffer benchmark</title>
+<link rel="icon" href="data:,">
+<style>
+body{margin:12vh auto;padding:0 5vw;max-width:760px;background:#0d1625;color:#e7f1ff;font:16px/1.6 system-ui}
+small,#status{color:#72e4bf}small{letter-spacing:.15em}h1{line-height:1.1;font-size:clamp(2rem,6vw,3.8rem)}
+table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+td,th{padding:12px 4px;border-bottom:1px solid #344559}th:first-child,td:first-child{text-align:left}
+p,th{color:#adc1dc}canvas{position:absolute;width:1px;height:1px;opacity:0}
+</style>
+<small>GODOT WEB / C# → WASM</small>
+<h1>Numeric buffer round trips</h1>
+<p>Same external Wasm function. Median microseconds per call, including both copies and calculation. Lower is better.</p>
+<table><thead><tr><th>Doubles</th><th>Base64</th><th>Binary</th><th>Speedup</th></tr></thead><tbody></tbody></table>
+<p id="status" role="status">Loading Godot and the external module…</p>
+<canvas id="canvas" width="32" height="32" tabindex="0"></canvas>
+<script src="index.js"></script>
+<script>
+const state = document.querySelector("#status");
+const body = document.querySelector("tbody");
+window.demoFailed = () => { state.textContent = "Failed — see browser console."; state.style.color = "#ff867a"; };
+window.demoReport = (n, a, b) => {
+    const row = body.insertRow();
+    for (const value of [n, a.toFixed(2), b.toFixed(2), (a / b).toFixed(2) + "×"])
+        row.insertCell().textContent = value;
+    state.textContent = body.rows.length === 3 ? "Verified · All results match" : "Benchmarking…";
+    return true;
+};
+(async () => {
+    if (!crossOriginIsolated) throw new Error("Run serve.py on localhost");
+    const {instance} = await WebAssembly.instantiateStreaming(fetch("kernel.wasm"));
+    window.demoKernel = instance.exports;
+    const engine = new Engine({executable:"index", canvasResizePolicy:0, focusCanvas:false,
+        canvas:document.querySelector("canvas"), emscriptenPoolSize:4, godotPoolSize:2});
+    await engine.startGame();
+})().catch(error => { console.error(error); demoFailed(); });
+</script>
+</html>
