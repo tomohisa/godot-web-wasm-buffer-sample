@@ -16,7 +16,13 @@ const assert = require("node:assert/strict");
     const rows = await page.locator("tbody tr").evaluateAll(list =>
       list.map(row => Array.from(row.cells, cell => cell.textContent)));
     assert.deepEqual(rows.map(r => Number(r[0])), [8, 128, 1024]);
-    for (const row of rows) assert(Number(row[1]) > 0 && Number(row[2]) > 0);
+    assert.match(await page.locator("#status").textContent(), /^Verified/);
+    for (const row of rows) {
+      assert.equal(row.length, 4);
+      assert(Number(row[1]) > 0 && Number(row[2]) > 0);
+      if (process.argv.includes("--public-only")) assert.equal(row[3], "—");
+      else assert(Number(row[3]) > 0);
+    }
     assert.deepEqual(errors, []);
     console.log(browser.version(), rows);
   } finally {

@@ -1,4 +1,5 @@
 """Build an isolated, editor-free Godot 4.7.2 Web demo."""
+import argparse
 import base64
 import hashlib
 import io
@@ -14,7 +15,11 @@ build = root / "build"
 site = build / "site"
 feed = build / "feed"
 runtime = "microsoft.netcore.app.runtime.mono.multithread.browser-wasm"
-archive = Path(sys.argv[1]).read_bytes()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("archive", type=Path)
+parser.add_argument("--public-only", action="store_true", help="Leave the template JavaScript unchanged")
+args = parser.parse_args()
+archive = args.archive.read_bytes()
 if hashlib.sha256(archive).hexdigest() != "43e83e140c69faa3d61a67805e6d9c1d73bee9afab3cfeb8ce265c1308eb10e0":
     sys.exit("Expected ComplexRobot 4.7.2-stable macOS arm64 ZIP")
 for folder in (site, feed):
@@ -75,8 +80,10 @@ with ZipFile(io.BytesIO(template)) as web:
         (site / ("index." + suffix)).write_bytes(web.read("godot." + suffix))
     js = web.read("godot.js").decode()
 anchor = 'if(typeof window[name]!=="undefined"){return GodotJSWrapper.get_proxied(window[name])}'
-if js.count(anchor) != 1:
-    sys.exit("Unsupported JavaScriptBridge template")
-(site / "index.js").write_text(js.replace(anchor, (root / "bridge.js").read_text() + "\n" + anchor))
+if not args.public_only:
+    if js.count(anchor) != 1:
+        sys.exit("Unsupported JavaScriptBridge template")
+    js = js.replace(anchor, (root / "bridge.js").read_text() + "\n" + anchor)
+(site / "index.js").write_text(js)
 (site / "kernel.wasm").write_bytes(bytes.fromhex((root / "kernel.hex").read_text()))
 shutil.copyfile(root / "index.html", site / "index.html")

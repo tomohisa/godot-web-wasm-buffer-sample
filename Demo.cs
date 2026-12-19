@@ -20,9 +20,7 @@ public partial class Demo : Node
         try
         {
             using var bridge = JavaScriptBridge.GetInterface("NumericDemo");
-            using var text = new StringName("base64");
-            using var binary = new StringName("binary");
-            Benchmark(new[] { 8, 128, 1024 }[_step++], bridge, text, binary);
+            Benchmark(new[] { 8, 128, 1024 }[_step++], bridge);
         }
         catch (Exception error)
         {
@@ -32,17 +30,31 @@ public partial class Demo : Node
         }
     }
 
-    private static void Benchmark(int length, JavaScriptObject bridge, StringName text, StringName binary)
+    private static void Benchmark(int length, JavaScriptObject bridge)
     {
+        using var text = new StringName("base64");
+        using var words = new StringName("words");
+        using var binary = new StringName("binary");
+        var args = new Variant[length * 2];
         var input = new double[length];
         var output = new double[length];
-        for (int i = 0; i < length; i++) input[i] = (i - length / 2) * 0.125;
 
         void Base64()
         {
             using var reply = bridge.Call(text, Convert.ToBase64String(MemoryMarshal.AsBytes(input.AsSpan())));
             if (!Convert.TryFromBase64String(reply.AsString(), MemoryMarshal.AsBytes(output.AsSpan()), out int bytes)
                 || bytes != length * sizeof(double)) throw new InvalidOperationException("Bad encoded result");
+        }
+        void Words()
+        {
+            // Preserve all 64 bits even when the bridge converts floats via single-precision real_t.
+            var bits = MemoryMarshal.Cast<double, int>(input.AsSpan());
+            for (int i = 0; i < bits.Length; i++) args[i] = bits[i];
+            using var reply = bridge.Call(words, args);
+            using var view = reply.As<JavaScriptObject>();
+            var bytes = JavaScriptBridge.JsBufferToPackedByteArray(view);
+            if (bytes.Length != length * sizeof(double)) throw new InvalidOperationException("Bad buffer size");
+            MemoryMarshal.Cast<byte, double>(bytes.AsSpan()).CopyTo(output);
         }
         unsafe void Binary()
         {
@@ -52,30 +64,33 @@ public partial class Demo : Node
                 if (reply.AsInt32() != length) throw new InvalidOperationException("Bad binary result");
             }
         }
-        void Verify(Action call)
+        void Verify(Action call, double offset)
         {
+            for (int i = 0; i < length; i++) input[i] = (i - length / 2) * 0.125 + offset;
             Array.Fill(output, double.NaN);
             call();
             for (int i = 0; i < length; i++)
-                if (output[i] != (i - length / 2) * 0.125 * 1.5 + 0.25)
+                if (output[i] != ((i - length / 2) * 0.125 + offset) * 1.5 + 0.25)
                     throw new InvalidOperationException($"Mismatch at {i}");
         }
-        Verify(Base64);
-        Verify(Binary);
-        for (int i = 0; i < 200; i++) { Base64(); Binary(); }
-        var a = new double[5];
-        var b = new double[5];
-        for (int i = 0; i < a.Length; i++)
+        bool direct = bridge.Get("hasDirect").AsBool();
+        Action[] methods = direct ? [Base64, Words, Binary] : [Base64, Words];
+        for (int i = 0; i < methods.Length; i++) Verify(methods[i], i * Math.ScaleB(1, -40));
+        for (int i = 0; i < 200; i++)
+            foreach (var call in methods) call();
+        var samples = Array.ConvertAll(methods, _ => new double[5]);
+        for (int batch = 0; batch < 5; batch++)
         {
-            if (i % 2 == 0) { a[i] = Measure(Base64); b[i] = Measure(Binary); }
-            else { b[i] = Measure(Binary); a[i] = Measure(Base64); }
+            for (int j = 0; j < methods.Length; j++)
+            {
+                int k = (batch + j) % methods.Length;
+                samples[k][batch] = Measure(methods[k]);
+            }
         }
-        Verify(Binary);
-        Verify(Base64);
-        Array.Sort(a);
-        Array.Sort(b);
-        GD.Print($"BUFFER_OK count={length} base64_us={a[2]:F2} binary_us={b[2]:F2}");
-        using var row = bridge.Call("report", length, a[2], b[2]);
+        for (int i = 0; i < methods.Length; i++) Verify(methods[i], -(i + 1) * Math.ScaleB(1, -40));
+        foreach (var values in samples) Array.Sort(values);
+        using var row = bridge.Call("report", length, samples[0][2], samples[1][2],
+            direct ? samples[2][2] : 0);
     }
 
     private static double Measure(Action call)

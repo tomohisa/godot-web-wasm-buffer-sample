@@ -13,8 +13,8 @@ p,th{color:#adc1dc}canvas{position:absolute;width:1px;height:1px;opacity:0}
 </style>
 <small>GODOT WEB / C# → WASM</small>
 <h1>Numeric buffer round trips</h1>
-<p>Same external Wasm function. Median microseconds per call, including both copies and calculation. Lower is better.</p>
-<table><thead><tr><th>Doubles</th><th>Base64</th><th>Binary</th><th>Speedup</th></tr></thead><tbody></tbody></table>
+<p>Median batch mean in µs per round trip, including conversion, transfer and calculation. Lower is better. Direct requires the modified template.</p>
+<table><thead><tr><th>Doubles</th><th>Base64</th><th>Public words</th><th>Direct</th></tr></thead><tbody></tbody></table>
 <p id="status" role="status">Loading Godot and the external module…</p>
 <canvas id="canvas" width="32" height="32" tabindex="0"></canvas>
 <script src="index.js"></script>
@@ -22,9 +22,9 @@ p,th{color:#adc1dc}canvas{position:absolute;width:1px;height:1px;opacity:0}
 const state = document.querySelector("#status");
 const body = document.querySelector("tbody");
 window.demoFailed = () => { state.textContent = "Failed — see browser console."; state.style.color = "#ff867a"; };
-window.demoReport = (n, a, b) => {
+function report(n, a, b, c) {
     const row = body.insertRow();
-    for (const value of [n, a.toFixed(2), b.toFixed(2), (a / b).toFixed(2) + "×"])
+    for (const value of [n, a.toFixed(2), b.toFixed(2), c ? c.toFixed(2) : "—"])
         row.insertCell().textContent = value;
     state.textContent = body.rows.length === 3 ? "Verified · All results match" : "Benchmarking…";
     return true;
@@ -33,6 +33,31 @@ window.demoReport = (n, a, b) => {
     if (!crossOriginIsolated) throw new Error("Run serve.py on localhost");
     const {instance} = await WebAssembly.instantiateStreaming(fetch("kernel.wasm"));
     window.demoKernel = instance.exports;
+    const {memory, transform} = instance.exports;
+    const input = new Int32Array(memory.buffer, 0, 4096);
+    function run(size) {
+        transform(size);
+        return new Uint8Array(memory.buffer, 16384, size);
+    }
+    window.NumericDemo = {
+        report,
+        hasDirect: false,
+        words(...values) {
+            if (!values.length || values.length % 2 || values.length > input.length)
+                throw new RangeError("Bad count");
+            input.set(values);
+            return run(values.length * 4);
+        },
+        base64(encoded) {
+            const raw = atob(encoded);
+            if (!raw.length || raw.length > input.byteLength || raw.length % 8)
+                throw new RangeError("Bad byte count");
+            const bytes = new Uint8Array(raw.length);
+            for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+            new Uint8Array(memory.buffer).set(bytes);
+            return btoa(String.fromCharCode(...run(bytes.length)));
+        }
+    };
     const engine = new Engine({executable:"index", canvasResizePolicy:0, focusCanvas:false,
         canvas:document.querySelector("canvas"), emscriptenPoolSize:4, godotPoolSize:2});
     await engine.startGame();
